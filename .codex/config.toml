@@ -41,6 +41,12 @@ enabled = true
 command = "npx"
 args = ["-y", "envmcp", "--env-file", "ai/.env", "npx", "-y", "mcp-remote", "\"$SYNC_TODO_MCP_URL\"", "--header", "\"Authorization:Bearer $SYNC_TODO_MCP_TOKEN\""]
 
+[mcp_servers."sync_todo".tools."complete_todo"]
+approval_mode = "auto"
+
+[mcp_servers."sync_todo".tools."create_todo"]
+approval_mode = "auto"
+
 [mcp_servers."sync_todo".tools."get_calendar_account"]
 approval_mode = "auto"
 
@@ -57,6 +63,12 @@ approval_mode = "auto"
 approval_mode = "auto"
 
 [mcp_servers."sync_todo".tools."list_todos"]
+approval_mode = "auto"
+
+[mcp_servers."sync_todo".tools."modify_todo_tags"]
+approval_mode = "auto"
+
+[mcp_servers."sync_todo".tools."update_todo"]
 approval_mode = "auto"
 
 [mcp_servers."coolify"]
