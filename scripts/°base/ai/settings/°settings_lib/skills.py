@@ -9,6 +9,7 @@ from typing import Any
 
 from . import paths
 from .json_io import _record_note, _write_text_if_changed
+from .recency import source_rank
 
 _FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n(.*)\Z", re.DOTALL)
 _META_LINE = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*)$")
@@ -68,7 +69,6 @@ def _read_skill_source(path: Path, skip_generated: bool = True) -> dict[str, Any
         "description": description,
         "body": body,
         "text": text,
-        "mtime": path.stat().st_mtime,
         "path": path,
     }
 
@@ -93,7 +93,7 @@ def _collect_skill_sources() -> tuple[dict[str, dict[str, Any]], dict[str, set[P
     # symlink-discovered duplicates or generated command shims sharing the same
     # `name`. Without this, a symlinked codex_skill/claude_skill path resolving to
     # the identical file as its shared source has the same (or a racily-ordered)
-    # mtime, so the old plain mtime tie-break (`>=`) could nondeterministically pick
+    # rank, so a plain recency tie-break (`>=`) could nondeterministically pick
     # the symlink path as `source["path"]` instead of the real one — and a later
     # `_promote_extra_skill_files` call, walking that symlink path's *parent*
     # directory (e.g. `.claude/commands/`, full of every other skill's generated
@@ -115,7 +115,7 @@ def _collect_skill_sources() -> tuple[dict[str, dict[str, Any]], dict[str, set[P
         if current_kind == "shared" and kind != "shared":
             continue
         # end if
-        if current is None or kind == "shared" or (current_kind != "shared" and float(source["mtime"]) >= float(current["mtime"])):
+        if current is None or kind == "shared" or source_rank(path) >= source_rank(current["path"]):
             selected[name] = source
             selected_kind[name] = kind
         # end if

@@ -18,6 +18,7 @@ from typing import Any
 
 from . import codex_rules, codex_toml, commands, mcp_servers, paths
 from .hooks import CURRENT_VERSION, _shared_extras, _merge, _normalize_native, render_claude, render_codex_hooks, render_copilot_hooks
+from .recency import Rank, source_rank
 from .json_io import (
     CHANGE_DIFFS, _current_text, _json_text, _read_json, _record_change, _same_json, _write_json, _write_text_if_changed,
 )
@@ -111,7 +112,7 @@ def _merge_mcp_tool_permission_additions(
 
 
 def _merge_mcp_native_additions(
-    shared: dict[str, Any], native_servers: dict[str, dict[str, Any]], git_root: Path
+    shared: dict[str, Any], native_servers: dict[str, dict[str, Any]], git_root: Path, *, override: bool = True
 ) -> dict[str, Any]:
     """Merge genuinely new/changed MCP server entries parsed back from native
     files (`.mcp.json`, `.codex/config.toml`) into `shared`. Entries are
@@ -130,7 +131,10 @@ def _merge_mcp_native_additions(
     snippets to reconstruct a `tools`/`cmd` split rather than storing the raw
     flat `cmd` forever. `.mcp.json` also carries no real `enabled` value
     (`parse_claude_mcp` omits the key), so `new_enabled` falls back to the
-    existing value rather than a hardcoded default."""
+    existing value rather than a hardcoded default.
+
+    With `override=False`, for native files older than the shared source, only
+    unknown servers are added."""
     if not native_servers:
         return shared
 
@@ -151,6 +155,9 @@ def _merge_mcp_native_additions(
                 entry = deepcopy(entry)
                 entry["enabled"] = new_enabled
                 servers[name] = entry
+            continue
+
+        if not override:
             continue
 
         existing_enabled = existing.get("enabled", True)
@@ -213,32 +220,46 @@ def _load_layer(
     if shared:
         shared = _merge({}, shared)
 
-    native_sources: list[tuple[float, dict[str, Any]]] = []
-    mcp_native_sources: list[tuple[float, dict[str, Any]]] = []
+    native_sources: list[tuple[Rank, dict[str, Any]]] = []
+    mcp_native_sources: list[tuple[Rank, dict[str, Any]]] = []
     native_paths = [claude_path, codex_path]
     if copilot_path is not None:
         native_paths.append(copilot_path)
     for path in native_paths:
         if path.is_file():
-            native_sources.append((path.stat().st_mtime, _read_json(path)))
+            native_sources.append((source_rank(path), _read_json(path)))
     codex_config_text: str | None = None
     if codex_config_path is not None and codex_config_path.is_file():
         codex_config_text = codex_config_path.read_text(encoding="utf-8")
         plugins = codex_toml.parse_codex_plugins(codex_config_text)
         if plugins:
-            native_sources.append((codex_config_path.stat().st_mtime, {"enabledPlugins": plugins}))
+            native_sources.append((source_rank(codex_config_path), {"enabledPlugins": plugins}))
         mcp_from_codex = mcp_servers.parse_codex_mcp_toml(codex_config_text)
         if mcp_from_codex:
-            mcp_native_sources.append((codex_config_path.stat().st_mtime, mcp_from_codex))
+            mcp_native_sources.append((source_rank(codex_config_path), mcp_from_codex))
     if claude_mcp_path is not None and claude_mcp_path.is_file():
         mcp_from_claude = mcp_servers.parse_claude_mcp(_read_json(claude_mcp_path))
         if mcp_from_claude:
-            mcp_native_sources.append((claude_mcp_path.stat().st_mtime, mcp_from_claude))
+            mcp_native_sources.append((source_rank(claude_mcp_path), mcp_from_claude))
 
+    # Without a shared source there is nothing to rank the native files against.
+    shared_rank = source_rank(shared_path) if shared_source else None
+
+    def is_newer(rank: Rank) -> bool:
+        return shared_rank is None or rank > shared_rank
+
+    native_sources.sort(key=lambda item: item[0])
     if not shared and native_sources:
-        shared = _normalize_native(sorted(native_sources, key=lambda item: item[0])[-1][1])
-    for _, data in sorted(native_sources, key=lambda item: item[0]):
+        shared = _normalize_native(native_sources[-1][1])
+    older = [data for rank, data in native_sources if not is_newer(rank)]
+    for data in older:
         shared = _merge(shared, data)
+    if older:
+        # Lays the shared values over the older ones again. Lists are unions, so their order stays.
+        shared = _merge(shared, shared_source)
+    for rank, data in native_sources:
+        if is_newer(rank):
+            shared = _merge(shared, data)
     shared = shared or {"version": CURRENT_VERSION, "hooks": {}, "permissions": {"allow": [], "deny": []}}
 
     if codex_rules_path is not None and codex_rules_path.is_file():
@@ -248,14 +269,18 @@ def _load_layer(
         parsed_tool_permissions = mcp_servers.parse_codex_mcp_tool_permissions(codex_config_text)
         shared = _merge_mcp_tool_permission_additions(shared, parsed_tool_permissions)
 
-    combined_mcp_native: dict[str, Any] = {}
-    for _, data in sorted(mcp_native_sources, key=lambda item: item[0]):
-        for name, entry in data.items():
-            merged_entry = dict(combined_mcp_native.get(name) or {})
-            merged_entry.update(entry)
-            combined_mcp_native[name] = merged_entry
-    if combined_mcp_native:
-        shared = _merge_mcp_native_additions(shared, combined_mcp_native, paths._git_root())
+    mcp_native_sources.sort(key=lambda item: item[0])
+    for newer in (False, True):
+        combined_mcp_native: dict[str, Any] = {}
+        for rank, data in mcp_native_sources:
+            if is_newer(rank) != newer:
+                continue
+            for name, entry in data.items():
+                merged_entry = dict(combined_mcp_native.get(name) or {})
+                merged_entry.update(entry)
+                combined_mcp_native[name] = merged_entry
+        if combined_mcp_native:
+            shared = _merge_mcp_native_additions(shared, combined_mcp_native, paths._git_root(), override=newer)
 
     shared.update(_shared_extras(shared_source))
     if shared_path.name == "settings.local.json":

@@ -10,6 +10,15 @@ The ignored `sync_todos.local.json` holds each project's `path` on this machine 
 The script adds missing projects to the local file with `null` values, except those that already have a repo path.
 `--migrate-local-paths` moves the local paths that lie inside the repository into the repo file; without it a hint lists them, and `"no-add-to-repo-hint": true` in a project's entry in any of the three files silences it for that project.
 
+Which file wins, when two of them disagree about a value (a hook, plugin, MCP server or skill override):
+
+- A file with uncommitted changes beats a committed one; between two such files the later modification time wins.
+- Between committed files the later commit time wins.
+- A tie goes to `settings.json`. Native files that rank below it only add entries it does not have.
+- Gitignored files, like the whole `.local` layer, rank by modification time.
+
+Permissions are the union of all files, so a permission has to be removed from each of them.
+
 Core keys:
 
 - `$schema`: IDE-visible JSON Schema for this settings layer

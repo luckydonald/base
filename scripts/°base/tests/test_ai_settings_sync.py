@@ -6,6 +6,7 @@ import importlib
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -25,6 +26,7 @@ mcp_servers = importlib.import_module("°settings_lib.mcp_servers")
 json_io = importlib.import_module("°settings_lib.json_io")
 skills = importlib.import_module("°settings_lib.skills")
 cli = importlib.import_module("°settings_lib.cli")
+recency = importlib.import_module("°settings_lib.recency")
 
 ENTRYPOINT_PATH = LIB_ROOT / "sync.py"
 SPEC = importlib.util.spec_from_file_location("ai_settings_sync_entrypoint", ENTRYPOINT_PATH)
@@ -1766,6 +1768,140 @@ class JsonIoTests(unittest.TestCase):
             json_io._write_json(path, data)
             text = path.read_text(encoding="utf-8")
             self.assertEqual(text, '{\n  "hooks": {},\n  "version": 2\n}\n')
+
+
+def git(*args: str, date: str | None = None) -> None:
+    environment = {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Settings Test",
+        "GIT_AUTHOR_EMAIL": "settings@example.invalid",
+        "GIT_COMMITTER_NAME": "Settings Test",
+        "GIT_COMMITTER_EMAIL": "settings@example.invalid",
+    }
+    if date:
+        environment |= {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    # end if
+    subprocess.run(["git", *args], check=True, capture_output=True, env=os.environ | environment)
+
+
+@contextlib.contextmanager
+def temporary_repository():
+    """A fresh repository as the current directory, without Git variables a surrounding hook may have set."""
+    hidden = {key: os.environ.pop(key) for key in list(os.environ) if key.startswith("GIT_")}
+    try:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            git("init", "--initial-branch=main")
+            yield Path(tmp)
+        # end with
+    finally:
+        os.environ.update(hidden)
+    # end try
+# end def
+
+
+class RecencyTests(unittest.TestCase):
+    OLD = "2020-01-01T00:00:00Z"
+    NEW = "2021-01-01T00:00:00Z"
+
+    def write_shared(self, enabled: bool, allow: list[str]) -> None:
+        data = {
+            "version": 2,
+            "hooks": {},
+            "permissions": {"allow": [{"type": "bash", "command": value} for value in allow], "deny": []},
+            "plugins": {"demo": {"enabled": enabled}},
+        }
+        paths.TRACKED_SHARED.parent.mkdir(parents=True, exist_ok=True)
+        paths.TRACKED_SHARED.write_text(json.dumps(data), encoding="utf-8")
+
+    def write_claude(self, enabled: bool, allow: list[str]) -> None:
+        data = {"enabledPlugins": {"demo": enabled}, "permissions": {"allow": [f"Bash({value})" for value in allow]}}
+        paths.CLAUDE_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        paths.CLAUDE_SETTINGS.write_text(json.dumps(data), encoding="utf-8")
+
+    def commit(self, path: Path, date: str) -> None:
+        git("add", "--", str(path))
+        git("commit", "-m", f"Update {path}", date=date)
+
+    def enabled(self) -> bool:
+        shared = cli._load_layer(paths.TRACKED_SHARED, paths.CLAUDE_SETTINGS, paths.CODEX_HOOKS)
+        return shared["plugins"]["demo"]["enabled"]
+
+    def test_rank_prefers_uncommitted_over_committed_and_ignored_uses_mtime(self):
+        with temporary_repository():
+            tracked, ignored = Path("tracked"), Path("ignored")
+            tracked.write_text("1", encoding="utf-8")
+            ignored.write_text("1", encoding="utf-8")
+            Path(".gitignore").write_text("ignored\n", encoding="utf-8")
+            self.commit(tracked, self.OLD)
+
+            self.assertEqual(recency.source_rank(tracked), (0, 1577836800.0))
+            self.assertEqual(recency.source_rank(ignored), (1, ignored.stat().st_mtime))
+
+            tracked.write_text("2", encoding="utf-8")
+            self.assertEqual(recency.source_rank(tracked)[0], 1)
+            git("add", "--", "tracked")
+            self.assertEqual(recency.source_rank(tracked)[0], 1)
+
+    def test_newer_commit_wins_whatever_the_modification_times_say(self):
+        with temporary_repository():
+            self.write_claude(False, [])
+            self.commit(paths.CLAUDE_SETTINGS, self.OLD)
+            self.write_shared(True, [])
+            self.commit(paths.TRACKED_SHARED, self.NEW)
+            os.utime(paths.CLAUDE_SETTINGS, (time.time() + 60, time.time() + 60))
+            git("update-index", "--refresh")
+
+            self.assertTrue(self.enabled())
+
+    def test_newer_native_commit_overrides_the_shared_source(self):
+        with temporary_repository():
+            self.write_shared(True, [])
+            self.commit(paths.TRACKED_SHARED, self.OLD)
+            self.write_claude(False, [])
+            self.commit(paths.CLAUDE_SETTINGS, self.NEW)
+
+            self.assertFalse(self.enabled())
+
+    def test_uncommitted_shared_edit_survives_a_newer_native_commit(self):
+        with temporary_repository():
+            self.write_shared(False, ["a"])
+            self.commit(paths.TRACKED_SHARED, self.OLD)
+            self.write_claude(False, ["b"])
+            self.commit(paths.CLAUDE_SETTINGS, self.NEW)
+            self.write_shared(True, ["a"])
+
+            shared = cli._load_layer(paths.TRACKED_SHARED, paths.CLAUDE_SETTINGS, paths.CODEX_HOOKS)
+
+            self.assertTrue(shared["plugins"]["demo"]["enabled"])
+            self.assertEqual([entry["command"] for entry in shared["permissions"]["allow"]], ["a", "b"])
+
+    def test_a_tie_goes_to_the_shared_source(self):
+        with temporary_repository():
+            self.write_shared(True, [])
+            self.write_claude(False, [])
+            git("add", "--", ".")
+            git("commit", "-m", "Both", date=self.OLD)
+
+            self.assertTrue(self.enabled())
+
+    def test_older_mcp_file_only_adds_servers(self):
+        with temporary_repository():
+            old = {"mcpServers": {name: {"type": "http", "url": f"https://old.invalid/{name}"} for name in ("known", "extra")}}
+            paths.CLAUDE_MCP.write_text(json.dumps(old), encoding="utf-8")
+            self.commit(paths.CLAUDE_MCP, self.OLD)
+            self.write_shared(True, [])
+            data = json.loads(paths.TRACKED_SHARED.read_text(encoding="utf-8"))
+            data["mcp"] = {"tools": {}, "servers": {"known": {"type": "http", "url": "https://new.invalid/known"}}}
+            paths.TRACKED_SHARED.write_text(json.dumps(data), encoding="utf-8")
+            self.commit(paths.TRACKED_SHARED, self.NEW)
+
+            shared = cli._load_layer(
+                paths.TRACKED_SHARED, paths.CLAUDE_SETTINGS, paths.CODEX_HOOKS, claude_mcp_path=paths.CLAUDE_MCP
+            )
+
+            self.assertEqual(shared["mcp"]["servers"]["known"]["url"], "https://new.invalid/known")
+            self.assertEqual(shared["mcp"]["servers"]["extra"]["url"], "https://old.invalid/extra")
 
 
 if __name__ == "__main__":
