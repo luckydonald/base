@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""Tag the current `HEAD` commit as a backup, so it stays reachable (and thus
+"""Tag a commit as a backup, so it stays reachable (and thus
 safe from `git gc`) even if the branch it's on gets reset, rebased away from,
 or deleted.
 
-Tag name: `bak/<full-hash-of-HEAD>`.
+Tag name: `bak/<full-commit-hash>`.
 
 Usage:
-    python3 scripts/°base/git/tag-backup.py
+    python3 scripts/°base/git/tag-backup.py [commit-ish]
 """
 from __future__ import annotations
 
 import argparse
 import subprocess
 import sys
+from pathlib import Path
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ref", metavar="commit-ish", nargs="?", default="HEAD", help="commit to back up")
+    parser.add_argument("-C", "--cwd", type=Path, help="run Git in this checkout")
     removal = parser.add_mutually_exclusive_group()
     removal.add_argument(
         "--remove-old-tags",
@@ -45,9 +48,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 # end def
 
 
-def parent_tags(tag: str) -> list[str]:
+def parent_tags(tag: str, cwd: Path | str | None = None) -> list[str]:
     result = subprocess.run(
         ["git", "tag", "--list", "bak/*", "--merged", tag],
+        cwd=cwd,
         check=True,
         text=True,
         capture_output=True,
@@ -66,14 +70,14 @@ def should_remove_tag(tag: str) -> bool:
 # end def
 
 
-def remove_parent_tags(tag: str, interactive: bool) -> int:
+def remove_parent_tags(tag: str, interactive: bool, cwd: Path | str | None = None) -> int:
     print("Checking for parent commits having older backup tags…")
-    for old_tag in parent_tags(tag):
+    for old_tag in parent_tags(tag, cwd):
         print(f"Found old backup tag: {old_tag!r}")
         if interactive and not should_remove_tag(old_tag):
             continue
         # end if
-        result = subprocess.run(["git", "tag", "--delete", old_tag])
+        result = subprocess.run(["git", "tag", "--delete", old_tag], cwd=cwd)
         if result.returncode != 0:
             print(f"Failed to delete backup tag: {old_tag!r}")
             return result.returncode
@@ -84,42 +88,51 @@ def remove_parent_tags(tag: str, interactive: bool) -> int:
 # end def
 
 
+def create_backup_tag(
+    ref: str = "HEAD", cwd: Path | str | None = None, remove_old: bool = False,
+) -> str:
+    """Create and return the backup tag for a commit in the given checkout."""
+    sha = subprocess.run(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+        cwd=cwd, check=True, text=True, capture_output=True,
+    ).stdout.strip()
+    tag = f"bak/{sha}"
+    existing = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
+        cwd=cwd, capture_output=True, text=True,
+    )
+    if existing.returncode or existing.stdout.strip() != sha:
+        command = ["git", "tag", "--no-sign", "--force", tag, sha]
+        subprocess.run(command, cwd=cwd, check=True)
+    # end if
+
+    if remove_old:
+        result = remove_parent_tags(tag, interactive=False, cwd=cwd)
+        if result:
+            raise subprocess.CalledProcessError(result, ["git", "tag", "--delete"])
+        # end if
+    # end if
+    return tag
+# end def
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], check=True, text=True, capture_output=True
-    ).stdout.strip()
-    tag = f"bak/{head}"
+    try:
+        tag = create_backup_tag(args.ref, cwd=args.cwd)
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr, end="", file=sys.stderr)
+        # end if
+        return error.returncode
+    # end try
 
-    existing = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"],
-        capture_output=True,
-        text=True,
-    )
-    force = False
-    if existing.returncode == 0:
-        print(f"Tag {tag!r} already exists (pointing at {existing.stdout.strip()})")
-        print("Using `--force`.")
-        force = True
-    # end if
-
-    cmd_tag = ["git", "tag", tag, head]
-    if force:
-        cmd_tag += ["--force"]
-    # end if
-    result = subprocess.run(cmd_tag)
-    if result.returncode != 0:
-        return result.returncode
-    # end if
-
-    print(f"Tagged HEAD ({head}) as {tag}")
+    print(f"Tagged {args.ref} ({tag.removeprefix('bak/')}) as {tag}")
     interactive = sys.stdin.isatty()
-    if args.remove_old_tags is False or (
-        args.remove_old_tags is None and not interactive
-    ):
+    if args.remove_old_tags is False or (args.remove_old_tags is None and not interactive):
         return 0
     # end if
-    return remove_parent_tags(tag, interactive=interactive and args.remove_old_tags is None)
+    return remove_parent_tags(tag, interactive=interactive and args.remove_old_tags is None, cwd=args.cwd)
 # end def
 
 

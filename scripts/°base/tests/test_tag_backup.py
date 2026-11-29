@@ -49,6 +49,28 @@ class TagBackupTests(unittest.TestCase):
         )
     # end def
 
+    def test_commitish_and_cwd_from_outside_checkout(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "-C", str(self.repo), "HEAD^"],
+            cwd=self.repo.parent, text=True, capture_output=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(git(["rev-parse", f"bak/{self.parent}"], self.repo), self.parent)
+    # end def
+
+    def test_importable_api_resolves_branch_and_keeps_older_tags_by_default(self) -> None:
+        git(["branch", "source", "HEAD^"], self.repo)
+        oldest = git(["rev-parse", "HEAD^"], self.repo)
+        git(["tag", "bak/another-backup", oldest], self.repo)
+
+        tag = self.module.create_backup_tag("source", self.repo)
+
+        self.assertEqual(tag, f"bak/{self.parent}")
+        self.assertEqual(git(["rev-parse", tag], self.repo), self.parent)
+        self.assertIn("bak/another-backup", git(["tag"], self.repo).splitlines())
+    # end def
+
     def test_remove_flag_deletes_backup_tags_in_parent_history(self) -> None:
         git(["tag", f"bak/{self.parent}", self.parent], self.repo)
 
