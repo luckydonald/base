@@ -27,6 +27,7 @@ json_io = importlib.import_module("°settings_lib.json_io")
 skills = importlib.import_module("°settings_lib.skills")
 cli = importlib.import_module("°settings_lib.cli")
 recency = importlib.import_module("°settings_lib.recency")
+api = importlib.import_module("°settings_lib.api")
 
 ENTRYPOINT_PATH = LIB_ROOT / "sync.py"
 SPEC = importlib.util.spec_from_file_location("ai_settings_sync_entrypoint", ENTRYPOINT_PATH)
@@ -1902,6 +1903,189 @@ class RecencyTests(unittest.TestCase):
 
             self.assertEqual(shared["mcp"]["servers"]["known"]["url"], "https://new.invalid/known")
             self.assertEqual(shared["mcp"]["servers"]["extra"]["url"], "https://old.invalid/extra")
+
+
+RULES = ".codex/rules/generated.rules"
+CURL = 'prefix_rule(pattern = ["curl"], decision = "allow")'
+
+
+class ApiTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def synced_repository(self, allow: tuple[str, ...] = ("ls", "tree", "curl")):
+        """A repository whose committed settings are in sync."""
+        with temporary_repository() as root:
+            data = {
+                "version": 2,
+                "hooks": {},
+                "permissions": {"allow": [{"type": "bash", "command": value} for value in allow], "deny": []},
+            }
+            paths.TRACKED_SHARED.parent.mkdir(parents=True)
+            paths.TRACKED_SHARED.write_text(json.dumps(data), encoding="utf-8")
+            Path(".gitignore").write_text("*.local*\n", encoding="utf-8")
+            Path("unrelated.txt").write_text("one\n", encoding="utf-8")
+            json_io.clear_changes()
+            cli.sync_layers(True, None)
+            git("add", "--all")
+            git("commit", "-m", "Synced", date="2020-01-01T00:00:00Z")
+            yield root
+        # end with
+    # end def
+
+    def move_curl_first(self) -> str:
+        rules = Path(RULES)
+        lines = rules.read_text(encoding="utf-8").splitlines(keepends=True)
+        line = next(line for line in lines if line.startswith(CURL))
+        lines.remove(line)
+        lines.insert(2, line)
+        rules.write_text("".join(lines), encoding="utf-8")
+        return rules.read_text(encoding="utf-8")
+
+    def staged(self, path: str) -> str:
+        return subprocess.run(["git", "show", f":{path}"], capture_output=True, text=True, check=True).stdout
+
+    def staged_paths(self) -> list[str]:
+        result = subprocess.run(["git", "diff", "--cached", "--name-only"], capture_output=True, text=True, check=True)
+        return result.stdout.splitlines()
+
+    def unstaged(self) -> list[str]:
+        result = subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, check=True)
+        return result.stdout.splitlines()
+
+    def test_untouched_settings_are_left_alone(self):
+        with self.synced_repository() as root:
+            drifted = self.move_curl_first()
+            Path("unrelated.txt").write_text("two\n", encoding="utf-8")
+            git("add", "--", "unrelated.txt")
+
+            self.assertEqual(api.sync(root, apply=True), {"files": []})
+            self.assertEqual(Path(RULES).read_text(encoding="utf-8"), drifted)
+
+    def test_reordering_loses_nothing_and_apply_stages_it(self):
+        with self.synced_repository() as root:
+            drifted = self.move_curl_first()
+            git("add", "--", RULES)
+            Path("unrelated.txt").write_text("two\n", encoding="utf-8")
+
+            report = api.sync(root, apply=False)
+
+            self.assertEqual([entry["path"] for entry in report["files"]], [RULES])
+            entry = report["files"][0]
+            self.assertEqual((entry["committed"], entry["removed"], entry["restored"]), (True, [], []))
+            self.assertIn(f"+++ b/{RULES}", entry["diff"])
+            self.assertEqual(Path(RULES).read_text(encoding="utf-8"), drifted)
+
+            self.assertEqual(api.sync(root, apply=True), report)
+            self.assertNotEqual(self.staged(RULES), drifted)
+            self.assertEqual(self.unstaged(), ["unrelated.txt"])
+
+    def test_unstaged_fix_of_a_staged_file_is_staged(self):
+        with self.synced_repository() as root:
+            synced = Path(RULES).read_text(encoding="utf-8")
+            self.move_curl_first()
+            git("add", "--", RULES)
+            Path(RULES).write_text(synced, encoding="utf-8")
+
+            report = api.sync(root, apply=True)
+
+            self.assertEqual([entry["removed"] for entry in report["files"]], [[]])
+            self.assertEqual(self.staged(RULES), synced)
+            self.assertEqual(self.unstaged(), [])
+
+    def test_unstaged_output_of_an_earlier_sync_is_staged_with_the_commit(self):
+        with self.synced_repository() as root:
+            claude = json.loads(paths.CLAUDE_SETTINGS.read_text(encoding="utf-8"))
+            claude["permissions"]["allow"].append("Bash(make)")
+            paths.CLAUDE_SETTINGS.write_text(json.dumps(claude), encoding="utf-8")
+            git("add", "--", str(paths.CLAUDE_SETTINGS))
+            cli.sync_layers(True, None)
+            Path("unrelated.txt").write_text("two\n", encoding="utf-8")
+            notes = paths.SHARED_SKILLS / "other" / "notes.md"
+            notes.parent.mkdir(parents=True)
+            notes.write_text("a draft\n", encoding="utf-8")
+
+            report = api.sync(root, apply=True)
+
+            self.assertNotIn(str(notes), [entry["path"] for entry in report["files"]])
+            self.assertNotIn(str(notes), self.staged_paths())
+
+            self.assertIn(RULES, [entry["path"] for entry in report["files"]])
+            self.assertIn("make", self.staged(str(paths.TRACKED_SHARED)))
+            self.assertIn("make", self.staged(RULES))
+            self.assertEqual(self.unstaged(), ["unrelated.txt"])
+            self.assertEqual([entry["removed"] for entry in report["files"] if entry["removed"]], [])
+
+    def test_unstaged_removal_is_reported_as_lost(self):
+        with self.synced_repository() as root:
+            shared = json.loads(paths.TRACKED_SHARED.read_text(encoding="utf-8"))
+            shared["extra"] = "staged"
+            paths.TRACKED_SHARED.write_text(json.dumps(shared), encoding="utf-8")
+            git("add", "--", str(paths.TRACKED_SHARED))
+            del shared["extra"]
+            paths.TRACKED_SHARED.write_text(json.dumps(shared), encoding="utf-8")
+
+            entry = api.sync(root, apply=False)["files"][0]
+
+            self.assertEqual(entry["removed"], ['extra: "staged"'])
+
+    def test_a_removal_the_sync_undoes_is_reported_as_restored(self):
+        with self.synced_repository() as root:
+            lines = Path(RULES).read_text(encoding="utf-8").splitlines(keepends=True)
+            Path(RULES).write_text("".join(line for line in lines if not line.startswith(CURL)), encoding="utf-8")
+            git("add", "--", RULES)
+
+            entry = next(entry for entry in api.sync(root, apply=False)["files"] if entry["path"] == RULES)
+
+            self.assertEqual(entry["removed"], [])
+            self.assertEqual([line.startswith(CURL) for line in entry["restored"]], [True])
+
+    def test_ignored_files_are_written_but_not_staged(self):
+        with self.synced_repository() as root:
+            local = {"version": 2, "hooks": {}, "permissions": {"allow": [{"type": "bash", "command": "make"}], "deny": []}}
+            paths.LOCAL_SHARED.write_text(json.dumps(local), encoding="utf-8")
+            self.move_curl_first()
+            git("add", "--", RULES)
+
+            report = api.sync(root, apply=True)
+
+            ignored = [entry["path"] for entry in report["files"] if not entry["committed"]]
+            self.assertIn(str(paths.CLAUDE_LOCAL), ignored)
+            self.assertTrue(paths.CLAUDE_LOCAL.is_file())
+            status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
+            self.assertNotIn(".local", status)
+
+    def test_a_skill_directory_replaced_by_a_symlink_is_reported_and_staged(self):
+        with self.synced_repository() as root:
+            skill = paths.CLAUDE_SKILLS / "demo" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("---\nname: demo\ndescription: Demo.\n---\n\nBody.\n", encoding="utf-8")
+            git("add", "--", str(skill))
+
+            report = api.sync(root, apply=True)
+
+            link = next(entry for entry in report["files"] if entry["path"] == str(skill.parent))
+            self.assertEqual(link["removed"], ["the existing files are replaced by a symlink"])
+            self.assertTrue(skill.parent.is_symlink())
+            self.assertEqual(self.unstaged(), [])
+            self.assertEqual(api.sync(root, apply=False), {"files": []})
+
+    def test_a_binary_file_of_the_commit_does_not_break_the_report(self):
+        with self.synced_repository() as root:
+            asset = paths.SHARED_SKILLS / "other" / "icon.bin"
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(b"\xff\n")
+            git("add", "--", str(asset))
+            asset.write_bytes(b"\xfe\n")
+
+            entry = api.sync(root, apply=False)["files"][0]
+
+            json.dumps(entry, ensure_ascii=False).encode("utf-8")
+            self.assertEqual(entry["removed"], ["\\xff"])
+
+    def test_every_path_the_sync_uses_is_managed(self):
+        for name in dir(paths):
+            value = getattr(paths, name)
+            if isinstance(value, Path) and name != "CODEX_CONFIG":
+                self.assertTrue(paths.is_managed(value), name)
 
 
 if __name__ == "__main__":

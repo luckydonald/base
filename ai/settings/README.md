@@ -4,6 +4,9 @@
 `scripts/°base/ai/settings/sync.py` reads it, preserves non-native metadata there, and renders the native files
 under `.claude/` and `.codex/`.
 
+Other programs run the sync through `sync(root, apply=…)` in `scripts/°base/ai/settings/°settings_lib/api.py`, which reports what each file would lose or get back.
+Gait does this for commits that touch a settings file.
+
 `sync_todos.json` is the tracked tag to project mapping of `scripts/°base/ai/todos/sync_todos.py`.
 The committed `sync_todos.repo.json` (created empty by the script, schema `sync_todos-repo.schema.json`) layers over it and can set everything the tracked and the local file can; its project `path`s must be `.` or start with `./` and never contain `..`.
 The ignored `sync_todos.local.json` holds each project's `path` on this machine (relative paths are relative to the git root) and an optional `commit_prefix` override; it wins over the repo file, and a `null` there falls through to the repo value, a project without any path is skipped.

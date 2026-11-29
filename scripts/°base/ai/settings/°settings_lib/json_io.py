@@ -87,6 +87,19 @@ def _backup_if_needed(path: Path, backup_timestamp: str | None) -> str | None:
 
 # Unified diff per path that a sync run would write (dry run) or wrote, filled while the changes are detected.
 CHANGE_DIFFS: dict[str, str] = {}
+# The new content of those paths: the text of a file or the target of a symlink. Copies have none.
+CHANGE_TEXTS: dict[str, str] = {}
+# The paths that become symlinks.
+CHANGE_LINKS: set[str] = set()
+# Every path the sync renders, whether it changes or not.
+TARGETS: set[str] = set()
+
+
+def clear_changes() -> None:
+    CHANGE_DIFFS.clear()
+    CHANGE_TEXTS.clear()
+    CHANGE_LINKS.clear()
+    TARGETS.clear()
 
 
 def _record_change(path: Path, old_text: str, new_text: str) -> None:
@@ -96,11 +109,18 @@ def _record_change(path: Path, old_text: str, new_text: str) -> None:
         fromfile=f"a/{path}" if old_text else "/dev/null",
         tofile=f"b/{path}",
     ))
+    CHANGE_TEXTS[str(path)] = new_text
 
 
 def _record_note(path: Path, note: str) -> None:
     """For a change that has no text to diff, e.g. a symlink or a copied directory."""
     CHANGE_DIFFS[str(path)] = f"{note}\n"
+
+
+def _record_link(path: Path, target: Path) -> None:
+    _record_note(path, f"symlink {path} -> {target}")
+    CHANGE_TEXTS[str(path)] = str(target)
+    CHANGE_LINKS.add(str(path))
 
 
 def _json_text(data: dict[str, Any]) -> str:
@@ -118,6 +138,7 @@ def _write_json(path: Path, data: dict[str, Any], backup_timestamp: str | None =
 
 
 def _same_json(path: Path, data: dict[str, Any]) -> bool:
+    TARGETS.add(str(path))
     if not path.is_file():
         return False
     return _read_json(path) == data
@@ -136,6 +157,7 @@ def _unique(values: list[Any]) -> list[Any]:
 
 
 def _write_text_if_changed(path: Path, text: str, apply: bool, backup_timestamp: str | None = None) -> list[str]:
+    TARGETS.add(str(path))
     current = _current_text(path)
     if path.is_file() and current == text:
         return []

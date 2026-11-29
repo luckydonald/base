@@ -20,7 +20,7 @@ from . import codex_rules, codex_toml, commands, mcp_servers, paths
 from .hooks import CURRENT_VERSION, _shared_extras, _merge, _normalize_native, render_claude, render_codex_hooks, render_copilot_hooks
 from .recency import Rank, source_rank
 from .json_io import (
-    CHANGE_DIFFS, _current_text, _json_text, _read_json, _record_change, _same_json, _write_json, _write_text_if_changed,
+    CHANGE_DIFFS, _current_text, _json_text, _read_json, _record_change, _same_json, _write_json, _write_text_if_changed, clear_changes,
 )
 from .skills import _sync_skills
 
@@ -406,31 +406,9 @@ def _print_changes(changed: list[str], verb: str | None = None) -> None:
     print(f"{len(changed)} file(s), +{added_total} -{removed_total} lines.")
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser =argparse.ArgumentParser(description="Synchronize Claude and Codex AI tool settings.")
-    parser.add_argument("--dry-run", action="store_true", help="show what would change without writing files")
-    parser.add_argument("--check", action="store_true", help="like --dry-run but exit 1 if files are out of sync (used by pre-commit)")
-    args = parser.parse_args(argv)
-
-    os.chdir(paths._git_root())
-    CHANGE_DIFFS.clear()
-
-    # A merge commit can leave the tracked settings genuinely out of sync (a
-    # normal thing to fix), but it can also just surface pre-existing drift in
-    # the gitignored `.local` layer that has nothing to do with the merge. Since
-    # merge commits are usually not an interactive moment to stop and fix
-    # things by hand, auto-sync instead of blocking, and back up whatever gets
-    # overwritten so nothing is silently lost.
-    merge_auto_sync = args.check and not args.dry_run and paths._is_merge_in_progress()
-
-    dry = args.dry_run or (args.check and not merge_auto_sync)
-    apply = not dry
-    backup_timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") if merge_auto_sync else None
-    if args.dry_run:
-        print("Dry run — no files will be written.")
-
-    config_status = codex_toml._migrate_codex_feature_flag(paths.CODEX_CONFIG, apply, sys.stdin.isatty())
-
+def sync_layers(apply: bool, backup_timestamp: str | None) -> tuple[list[str], list[str], list[str]]:
+    """Sync the tracked layer, the local layer and the skills of the repository in the current directory.
+    Returns the changed paths of each, and writes them if `apply` is set."""
     changed_main = _apply_or_check(
         paths.TRACKED_SHARED,
         paths.CLAUDE_SETTINGS,
@@ -460,7 +438,35 @@ def main(argv: list[str] | None = None) -> int:
             backup_timestamp,
             paths.COPILOT_LOCAL_HOOKS,
         )
-    changed_skills = _sync_skills(apply)
+    return changed_main, changed_local, _sync_skills(apply)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser =argparse.ArgumentParser(description="Synchronize Claude and Codex AI tool settings.")
+    parser.add_argument("--dry-run", action="store_true", help="show what would change without writing files")
+    parser.add_argument("--check", action="store_true", help="like --dry-run but exit 1 if files are out of sync (used by pre-commit)")
+    args = parser.parse_args(argv)
+
+    os.chdir(paths._git_root())
+    clear_changes()
+
+    # A merge commit can leave the tracked settings genuinely out of sync (a
+    # normal thing to fix), but it can also just surface pre-existing drift in
+    # the gitignored `.local` layer that has nothing to do with the merge. Since
+    # merge commits are usually not an interactive moment to stop and fix
+    # things by hand, auto-sync instead of blocking, and back up whatever gets
+    # overwritten so nothing is silently lost.
+    merge_auto_sync = args.check and not args.dry_run and paths._is_merge_in_progress()
+
+    dry = args.dry_run or (args.check and not merge_auto_sync)
+    apply = not dry
+    backup_timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") if merge_auto_sync else None
+    if args.dry_run:
+        print("Dry run — no files will be written.")
+
+    config_status = codex_toml._migrate_codex_feature_flag(paths.CODEX_CONFIG, apply, sys.stdin.isatty())
+
+    changed_main, changed_local, changed_skills = sync_layers(apply, backup_timestamp)
     changed = changed_main + changed_local + changed_skills
 
     if merge_auto_sync:
