@@ -37,46 +37,81 @@ class RejectTrailerTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(errors, hook.REJECTION + "Claude-Session\n")
 
+    def assert_accepted(self, message: str) -> None:
+        self.assertEqual(self.run_hook(message), (0, ""))
+        check = hook.check_message(message)
+        self.assertEqual((check["removed"], check["message"], check["remaining"]), ([], message, []))
+
+    def assert_cleaned(self, message: str, removed: list[str], cleaned: str) -> None:
+        self.assertEqual(self.run_hook(message)[0], 1)
+        check = hook.check_message(message)
+        self.assertEqual((check["removed"], check["message"], check["remaining"]), (removed, cleaned, []))
+        self.assertEqual(check["rejection"], hook.REJECTION)
+        self.assert_accepted(cleaned)
+
     def test_accepts_a_clean_message(self) -> None:
-        self.assertEqual(self.run_hook("Subject\n\nCo-authored-by: Someone\n"), (0, ""))
+        self.assert_accepted("Subject\n\nCo-authored-by: Someone\n")
+        self.assert_accepted("Subject\n\n\n\nBody.\n\n")
+
+    def test_accepts_a_mention_in_the_text(self) -> None:
+        self.assert_accepted("Subject\n\nRejects the Claude-Session and Co-Authored-By trailers.\n")
+        self.assert_accepted("Reject Co-Authored-By: lines\n")
+
+    def test_accepts_a_line_which_is_no_trailer(self) -> None:
+        self.assert_accepted(f"{AUTHOR}\n")
+        self.assert_accepted(f"Subject\n{AUTHOR}\n")
+        self.assert_accepted(f"Subject\n\nThe line looks like this:\n{SESSION}\n")
+        self.assert_accepted(f"Subject\n\n{SESSION}\n\nIs what Claude appends.\n")
+        self.assert_accepted(f"Subject\n\nAn example:\n\n    {SESSION}\n")
 
     def test_removes_the_final_trailer_block(self) -> None:
-        check = hook.check_message(f"Subject\n\nBody.\n\n{AUTHOR}\n{SESSION}\n")
+        self.assert_cleaned(f"Subject\n\nBody.\n\n{AUTHOR}\n{SESSION}\n", [AUTHOR, SESSION], "Subject\n\nBody.\n")
 
-        self.assertEqual(check["removed"], [AUTHOR, SESSION])
-        self.assertEqual(check["message"], "Subject\n\nBody.\n")
-        self.assertEqual(check["remaining"], [])
-        self.assertEqual(check["rejection"], hook.REJECTION)
-        self.assertEqual(self.run_hook(check["message"]), (0, ""))
+    def test_keeps_a_mention_next_to_a_trailer(self) -> None:
+        text = "Subject\n\nRejects the Claude-Session trailer.\n"
 
-    def test_keeps_the_other_lines_and_one_separator(self) -> None:
-        check = hook.check_message(f"Subject\n\nBody.\n\n{SESSION}\n\nDeleted Memory: note.md\n")
-
-        self.assertEqual(check["message"], "Subject\n\nBody.\n\nDeleted Memory: note.md\n")
+        self.assert_cleaned(f"{text}\n{AUTHOR}\n", [AUTHOR], text)
 
     def test_keeps_neighbouring_trailers(self) -> None:
-        check = hook.check_message(f"Subject\n\nReviewed-by: Someone\n{SESSION}\nRefs: #1\n")
+        self.assert_cleaned(
+            f"Subject\n\nReviewed-by: Someone\n{SESSION}\nRefs: #1\n",
+            [SESSION],
+            "Subject\n\nReviewed-by: Someone\nRefs: #1\n",
+        )
 
-        self.assertEqual(check["message"], "Subject\n\nReviewed-by: Someone\nRefs: #1\n")
+    def test_removes_the_continuation_of_a_trailer(self) -> None:
+        self.assert_cleaned(
+            "Subject\n\nCo-Authored-By: Claude\n  <noreply@anthropic.com>\nRefs: #1\n",
+            ["Co-Authored-By: Claude", "  <noreply@anthropic.com>"],
+            "Subject\n\nRefs: #1\n",
+        )
 
-    def test_mention_in_the_text_remains(self) -> None:
-        message = f"Subject\n\nRejects the Claude-Session trailer.\n\n{AUTHOR}\n"
+    def test_finds_trailers_in_a_block_git_recognises_by_its_sign_off(self) -> None:
+        self.assert_cleaned(
+            f"Subject\n\nSome text.\nSigned-off-by: Someone <a@example.com>\n{SESSION}\n",
+            [SESSION],
+            "Subject\n\nSome text.\nSigned-off-by: Someone <a@example.com>\n",
+        )
 
-        check = hook.check_message(message)
+    def test_finds_trailers_in_separate_final_paragraphs(self) -> None:
+        self.assert_cleaned(f"Subject\n\n{AUTHOR}\n\n{SESSION}\n", [AUTHOR, SESSION], "Subject\n")
 
-        self.assertEqual(check["removed"], [AUTHOR])
-        self.assertEqual(check["remaining"], ["Claude-Session"])
+    def test_memory_markers_do_not_hide_a_trailer(self) -> None:
+        self.assert_cleaned(
+            f"Subject\n\nBody.\n\n{SESSION}\n\nDeleted Memory: note.md\n",
+            [SESSION],
+            "Subject\n\nBody.\n\nDeleted Memory: note.md\n",
+        )
 
-    def test_subject_line_stays(self) -> None:
-        check = hook.check_message(f"{AUTHOR}\n")
+    def test_comments_do_not_hide_a_trailer(self) -> None:
+        self.assert_cleaned(
+            f"Subject\n\n{SESSION}\n\n# Conflicts:\n#\tshared.txt\n",
+            [SESSION],
+            "Subject\n\n# Conflicts:\n#\tshared.txt\n",
+        )
 
-        self.assertEqual((check["removed"], check["message"]), ([], f"{AUTHOR}\n"))
-        self.assertEqual(check["remaining"], ["Co-Authored-By"])
-
-    def test_clean_message_stays_unchanged(self) -> None:
-        check = hook.check_message("Subject\n\n\n\nBody.\n\n")
-
-        self.assertEqual((check["removed"], check["message"]), ([], "Subject\n\n\n\nBody.\n\n"))
+    def test_uses_the_marker_prefix_of_the_memory_hook(self) -> None:
+        self.assertIn(f'MARKER_PREFIX = "{hook.MARKER_PREFIX}"', SCRIPT.with_name("require_memory_delete_marker.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
