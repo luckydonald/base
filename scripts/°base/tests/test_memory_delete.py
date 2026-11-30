@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -55,6 +57,78 @@ def run_marker_hook(repo: Path, message: str) -> subprocess.CompletedProcess[str
         capture_output=True,
         text=True,
     )
+
+
+def load_marker_hook() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("require_memory_delete_marker", MARKER_HOOK)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class MarkerApiTests(unittest.TestCase):
+    def test_check_message_reports_missing_markers_with_their_paths(self):
+        hook = load_marker_hook()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "base"
+            init_repo(repo)
+            first = add_memory(repo, "one.md")
+            second = add_memory(repo, "two.md")
+            run_git(repo, "rm", str(first.relative_to(repo)), str(second.relative_to(repo)))
+
+            result = hook.check_message(repo, "ai: delete memories\n")
+
+            self.assertEqual(hook.API_VERSION, 1)
+            self.assertEqual(
+                result["missing"],
+                [
+                    {"marker": "Deleted Memory: one.md", "paths": ["ai/°base/memory/one.md"]},
+                    {"marker": "Deleted Memory: two.md", "paths": ["ai/°base/memory/two.md"]},
+                ],
+            )
+            self.assertEqual(
+                result["message"],
+                "ai: delete memories\n\nDeleted Memory: one.md\nDeleted Memory: two.md\n",
+            )
+            self.assertEqual(run_marker_hook(repo, result["message"]).returncode, 0)
+
+    def test_check_message_only_reads(self):
+        hook = load_marker_hook()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "base"
+            init_repo(repo)
+            path = add_memory(repo, "note.md")
+            run_git(repo, "rm", str(path.relative_to(repo)))
+            before = run_git(repo, "status", "--porcelain").stdout
+
+            hook.check_message(repo, "subject")
+
+            self.assertEqual(run_git(repo, "status", "--porcelain").stdout, before)
+
+    def test_check_message_keeps_a_complete_message(self):
+        hook = load_marker_hook()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "base"
+            init_repo(repo)
+            path = add_memory(repo, "note.md")
+            run_git(repo, "rm", str(path.relative_to(repo)))
+            message = "subject\n\nDeleted Memory: note.md\n\n"
+
+            self.assertEqual(hook.check_message(repo, message), {"missing": [], "message": message})
+
+    def test_append_markers_places_them_as_the_final_block(self):
+        hook = load_marker_hook()
+        marker = ["Deleted Memory: two.md"]
+        cases = {
+            "": "Deleted Memory: two.md\n",
+            "subject": "subject\n\nDeleted Memory: two.md\n",
+            "subject\n\nbody\n\n\n": "subject\n\nbody\n\nDeleted Memory: two.md\n",
+            "subject\n\nDeleted Memory: one.md\n": "subject\n\nDeleted Memory: one.md\nDeleted Memory: two.md\n",
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                self.assertEqual(hook.append_markers(message, marker), expected)
 
 
 class MemoryDeleteTests(unittest.TestCase):
