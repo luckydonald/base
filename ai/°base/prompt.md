@@ -8480,3 +8480,7 @@ Enter plan mode once you did all the intel you need.
 > - [Answer (`22` chars, `22 B`)](output/agents/132.bwii112s4/result.md)
 > - [Raw log (`22` chars, `22 B`)](/private/tmp/claude-501/-Users-user--paseo-worktrees-1mpb7kvi-fabulous-stingray/69728e10-bac8-4279-8386-f6b2443d35da/tasks/bwii112s4.output)
 
+❯ Apply sentry/bugsink tracking to the booru bot. Do it like the skill and other projects, however do not copy the 3.0.0+ issue where the pii parameter is no longer allowed making it refuse to start. If that is wrong in the skill, update it here, then redo that change (and the prompt) in `../(../)base/` for `base/base` itself. Anyways, I have the DSN ready to input somewhere in coolify env vars as soon as you tell me the name.
+
+❯ The prompt meant `ai/°base/prompt.md`.
+

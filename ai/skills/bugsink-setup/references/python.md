@@ -27,7 +27,6 @@ def init_sentry() -> None:
         release=SENTRY_RELEASE or GIT_COMMIT_FULL,  # see "Release/build metadata" below
         dist=BUILD_TIME,
         integrations=[FastApiIntegration(), StarletteIntegration()],
-        send_default_pii=False,  # opt in explicitly if this project wants IPs/user data sent
         traces_sample_rate=_parse_sample_rate(SENTRY_TRACES_SAMPLE_RATE),
     )
     sentry_sdk.set_tag('git_commit', GIT_COMMIT_FULL)
@@ -76,7 +75,12 @@ Two non-obvious placement details matter:
   Name the missing variable and list only the *names* of set variables sharing its prefix (still useful to spot a typo like `POSTGRES_PASSWD`), never a value, not even redacted.
   Add a test that a secret value doesn't appear in the message.
 
-Add the dependency with the extra matching the web framework, e.g. `sentry-sdk[fastapi]` (Flask/Django have their own extras).
+Add the dependency capped below the next major, e.g. `sentry-sdk>=2.42.1,<4` (the `fastapi`/`flask`/... extras exist on 2.x only; 3.x warns about them, and the integrations come with the base package).
+
+**Do not pass `send_default_pii`.**
+It defaults to off (no IPs, cookies or user data), so `send_default_pii=False` adds nothing, and `sentry-sdk` 3.0 removed the option: `sentry_sdk.init` raises `TypeError: Unknown option 'send_default_pii'`.
+That runs at import time, so the app refuses to start, and with an uncapped dependency a plain image rebuild (`uv pip install .` ignores the lock file) is enough to trigger it, exactly as it took down `sync_todo`'s backend on 2026-11-29.
+Only pass options the pinned major knows, and keep a test that calls `init_sentry()` with a dummy DSN so a future major that drops another option fails in CI, not in production.
 
 ## Release/build metadata
 
