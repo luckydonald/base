@@ -35,6 +35,7 @@ This history is intentionally rooted at `empty/init` from `https://github.com/Em
     * [Codex GitHub issue agent](#codex-github-issue-agent)
     * [Monorepo subfolders: per-subfolder `.claude/`](#monorepo-subfolders-per-subfolder-claude)
     * [Branch splitting (clean/unclean/history)](#branch-splitting-cleanuncleanhistory)
+    * [Rebranded forks](#rebranded-forks)
 <!-- TOC -->
 
 
@@ -332,3 +333,38 @@ git config --local base.split.email "split@example.com"
 Environment configuration takes precedence over `base.split.*`. Without either email override, the tool prefers a surviving non-AI identity from the source commit and then `user.name`/`user.email`; `@luckydonald.de` identities map back to the Lucky Lucy default, while other domains retain their own identity. The authorship-rewrite helper recognizes Claude, Codex, and Copilot author/committer identities and removes all `Co-authored-by` trailers.
 
 Before a mutating split run, existing branch tips are backed up as lightweight tags under `bak/split/<branch>/YYYY-MM-DD_HH-MM-SS/{clean,UNCLEAN,history}`. The full branch name is preserved, including any slashes; missing variants simply have no corresponding backup tag.
+
+### Rebranded forks
+
+`scripts/°base/git/rebrand-fork.py` rewrites this repository into a fork under another owner and name, and keeps that fork updated with later upstream commits.
+It rewrites every commit after the shared empty root: the old identity becomes the new one (dates, merges and the commit structure stay), and commit messages, file contents, paths and branch names get the owner and name replaced.
+The rewrite is deterministic, so building the fork step by step gives the same shas as building it in one go, and the untouched empty root keeps its sha.
+
+All settings are `REBRAND_*` variables, read from the process env and from an env file passed with `--env-file` or `REBRAND_ENV_FILE`.
+Copy [`scripts/°base/git/rebrand-fork.example.env`](../scripts/°base/git/rebrand-fork.example.env) outside the repository and fill in the placeholders; `--help` lists every variable.
+Left empty, the old identity is read from `git config --global` at run time, so it never has to be written down.
+
+Run it from a throwaway shallow clone of this repository, never from a copy inside the fork's work tree: a run moves the fork's checked-out branch, and the rewritten history starts long before the script existed.
+The script refuses to run from inside the fork's work tree.
+This keeps the clone next to the upstream mirror and refreshes it to the latest tip before every run:
+
+```bash
+target=~/git/new-owner/new-name  # the fork, as in REBRAND_TARGET
+runner="$target/.git/rebrand/runner"
+if [ -d "$runner" ]; then git -C "$runner" fetch --quiet --depth=1 origin && git -C "$runner" reset --quiet --keep FETCH_HEAD; else git clone --quiet --depth=1 https://github.com/luckydonald/base.git "$runner"; fi
+"$runner/scripts/°base/git/rebrand-fork.py" --env-file ~/fork.rebrand.env
+```
+
+The first run starts at the root, later runs replay only the new upstream commits.
+`--verify` rebuilds from the root and compares with the stored mapping, and `--full --force` rebuilds everything after the rules changed.
+
+The owner and the name are replaced as whole words in every case variant: `install-base`, `°base`, `base_branch` and `BASE_REF` change, while `rebase`, `database`, `base64` and `baseline` stay.
+`REBRAND_EXCLUDE` protects matches of its regexes (the example keeps `git merge-base`, third-party `base_url` settings and `gh pr create --base`), and `REBRAND_KEEP_PATHS` keeps whole paths such as downloaded third-party docs.
+Binary files and git-lfs pointers are never changed, and padded columns stay aligned when a replacement changes a line's length.
+
+The upstream is fetched into a bare mirror under the fork's `.git/rebrand/upstream.git`, so the fork's own refs never contain upstream objects.
+The upstream→fork commit mapping lives on `refs/rebrand/state` in the fork, together with the refs the tool manages and a hash of the rewrite settings; it moves in the same ref transaction as the branches.
+Changed settings stop the next run until it is rerun with `--full`.
+The fork may carry its own commits on top of a rewritten tip, like its own env file: they are not rewritten, and every run replays them onto the new tip with a three-way tree merge, keeping their author, committer and dates.
+A fork-only merge, a replay conflict or a branch without any rewritten commit is left alone, the last one unless `--force` is given; the checked-out branch moves with `git reset --keep`.
+Nothing is pushed unless `REBRAND_PUSH=1` or `--push` is given; `REBRAND_PUSH_REMOTE` sets the fork's `origin`.
