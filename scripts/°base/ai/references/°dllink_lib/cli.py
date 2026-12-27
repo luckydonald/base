@@ -96,10 +96,14 @@ def main(argv: list[str] | None = None) -> int:
         path, content = result
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
+        for extra_path, extra_content in result.extra_files:
+            extra_path.parent.mkdir(parents=True, exist_ok=True)
+            extra_path.write_bytes(extra_content)
+        # end for
         for link in plan.link_paths:
             write_symlink(path, link)
         # end for
-        written = [path, *plan.link_paths]
+        written = [path, *(extra for extra, _ in result.extra_files), *plan.link_paths]
         if not args.no_git_add:
             _git_add(written)
         if not args.no_git_commit:
@@ -116,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"archive fallback: snapshot from {result.archive_timestamp}", file=sys.stderr)
     # end if
     print(f"wrote: {path}")
+    for extra_path, _ in result.extra_files:
+        print(f"wrote: {extra_path}")
+    # end for
     for link in plan.link_paths:
         print(f"symlink: {link}")
     # end for

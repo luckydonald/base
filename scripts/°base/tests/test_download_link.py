@@ -173,43 +173,36 @@ class DownloadLinkPathTests(unittest.TestCase):
         )
         self.assertIn(b"API reference", content)
 
-    def test_pdf_url_is_converted_to_markdown(self):
-        url = "https://example.com/docs/spec.pdf"
-        fetch = FakeFetch({
-            (url, "GET"): MODULE.Response(url=url, status=200, content=b"%PDF-1.7 fake", content_type="application/pdf"),
-        })
-        pdf_module = importlib.import_module("°dllink_lib.pdf")
-        planner = importlib.import_module("°dllink_lib.planner")
-
-        plan = MODULE.resolve_plan(url, Path("ai/references"), fetch)
-        self.assertTrue(plan.convert_pdf)
-        self.assertEqual(MODULE.markdown_plan_if_available(plan, Path("ai/references"), fetch), plan)
-        with mock.patch.object(planner, "pdf_to_markdown", return_value="# Spec\n") as convert:
-            path, content = MODULE.download(plan, fetch)
-        convert.assert_called_once_with(b"%PDF-1.7 fake")
-        self.assertEqual(path, Path("ai/references/https/example.com/docs/spec.md"))
-        self.assertEqual(content, b"# Spec\n")
-        self.assertEqual(fetch.calls, [(url, "GET")])
-        self.assertTrue(pdf_module.looks_pdf(MODULE.Response(url=url, status=200, content=b"%PDF-1")))
-
-    def test_pdf_behind_extensionless_url_is_detected_by_content(self):
-        url = "https://example.com/download?id=3"
-        fetch = FakeFetch({
-            (url, "GET"): MODULE.Response(url=url, status=200, content=b"%PDF-1.4", content_type="application/octet-stream"),
-        })
+    def _pdf_download(self, url: str, content_type: str, content: bytes = b"%PDF-1.7 fake"):
+        fetch = FakeFetch({(url, "GET"): MODULE.Response(url=url, status=200, content=content, content_type=content_type)})
         planner = importlib.import_module("°dllink_lib.planner")
         plan = MODULE.resolve_plan(url, Path("ai/references"), fetch)
-        with mock.patch.object(planner, "pdf_to_markdown", return_value="x\n"):
-            path, content = MODULE.download(plan, fetch)
-        self.assertEqual(content, b"x\n")
-        self.assertEqual(path.name, "_.md")
+        with mock.patch.object(planner, "pdf_to_markdown", return_value="# Spec\n"):
+            return MODULE.download(plan, fetch)
 
-    def test_pdf_url_serving_html_is_an_error(self):
+    def test_pdf_mime_stores_pdf_and_dot_pdf_dot_md(self):
+        result = self._pdf_download("https://example.com/docs/spec.pdf", "application/pdf")
+        self.assertEqual(result.path, Path("ai/references/https/example.com/docs/spec.pdf.md"))
+        self.assertEqual(result.content, b"# Spec\n")
+        self.assertEqual(result.extra_files, ((Path("ai/references/https/example.com/docs/spec.pdf"), b"%PDF-1.7 fake"),))
+
+    def test_pdf_mime_behind_extensionless_url_gets_pdf_suffix(self):
+        result = self._pdf_download("https://example.com/download", "application/pdf; charset=binary")
+        self.assertEqual(result.path, Path("ai/references/https/example.com/download.pdf.md"))
+        self.assertEqual(result.extra_files[0][0], Path("ai/references/https/example.com/download.pdf"))
+
+    def test_pdf_magic_without_pdf_mime_is_not_converted(self):
+        result = self._pdf_download("https://example.com/download", "application/octet-stream")
+        self.assertEqual(result.extra_files, ())
+        self.assertEqual(result.path.name, "_.md")
+
+    def test_pdf_url_serving_html_becomes_underscore_markdown(self):
         url = "https://example.com/gone.pdf"
-        fetch = FakeFetch({(url, "GET"): MODULE.Response(url=url, status=200, content=b"<html>", content_type="text/html")})
+        fetch = FakeFetch({(url, "GET"): MODULE.Response(url=url, status=200, content=b"<html><body><h1>Hi</h1></body></html>", content_type="text/html")})
         plan = MODULE.resolve_plan(url, Path("ai/references"), fetch)
-        with self.assertRaises(MODULE.DownloadError):
-            MODULE.download(plan, fetch)
+        result = MODULE.download(plan, fetch)
+        self.assertEqual(result.path, Path("ai/references/https/example.com/gone.pdf/_.md"))
+        self.assertEqual(result.extra_files, ())
 
     def test_html_fallback_writes_underscore_markdown(self):
         url = "https://www.equestriadaily.com/2016/02/oc-pony-spotlight-littlepip.html"

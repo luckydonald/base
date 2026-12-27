@@ -5,14 +5,8 @@ import io
 from .models import DownloadError, Response
 
 
-PDF_MAGIC = b"%PDF-"
-
-
 def looks_pdf(response: Response) -> bool:
-    if "application/pdf" in response.content_type.lower():
-        return True
-    # end if
-    return response.content.lstrip()[:5] == PDF_MAGIC
+    return response.content_type.split(";")[0].strip().lower() == "application/pdf"
 # end def
 
 

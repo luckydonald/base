@@ -78,15 +78,6 @@ def resolve_plan(url: str, output_root: Path, fetch: Fetch = fetch_url) -> Downl
             convert_html=False,
         )
 
-    if parts.path.lower().endswith(".pdf"):
-        return DownloadPlan(
-            source_url=cleaned,
-            download_url=cleaned,
-            output_path=output_path_for_url(output_root, cleaned).with_suffix(".md"),
-            convert_html=False,
-            convert_pdf=True,
-        )
-
     return DownloadPlan(
         source_url=cleaned,
         download_url=cleaned,
@@ -157,15 +148,15 @@ def download(plan: DownloadPlan, fetch: Fetch = fetch_url) -> DownloadResult:
     if response.status != 200:
         raise DownloadError(f"HTTP {response.status}: {plan.download_url}")
     # end if
-    if plan.convert_pdf or (plan.convert_html and looks_pdf(response)):
-        if not looks_pdf(response):
-            raise DownloadError(f"expected a PDF but got {response.content_type or 'unknown content'}: {plan.download_url}")
-        # end if
+    if plan.convert_html and looks_pdf(response):
+        stem = plan.output_path.parent if plan.output_path.name == "_.md" else plan.output_path
+        pdf_path = stem if stem.name.lower().endswith(".pdf") else stem.with_name(stem.name + ".pdf")
         return DownloadResult(
-            path=plan.output_path,
+            path=pdf_path.with_name(pdf_path.name + ".md"),
             content=pdf_to_markdown(response.content).encode("utf-8"),
             downloaded_url=response.url,
             archive_timestamp=archive_timestamp,
+            extra_files=((pdf_path, response.content),),
         )
     # end if
     if plan.convert_html:

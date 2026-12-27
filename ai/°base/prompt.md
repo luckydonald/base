@@ -8486,3 +8486,5 @@ Enter plan mode once you did all the intel you need.
 
 ❯ Add a pdf-to-markdown converter to the reference download script.
 
+❯ Go only by the mime, not the URL. The pdf should be stored, the markdown `.pdf.md`. A `.pdf` serving html is weird not but not illegal and becomes a `{path}/_.md` as usual so e.g. `…/file.pdf/_.md`.
+

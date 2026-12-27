@@ -27,7 +27,6 @@ class DownloadPlan:
     download_url: str
     output_path: Path
     convert_html: bool
-    convert_pdf: bool = False
     link_paths: tuple[Path, ...] = ()
 
 
@@ -37,6 +36,7 @@ class DownloadResult:
     content: bytes
     downloaded_url: str
     archive_timestamp: str | None = None
+    extra_files: tuple[tuple[Path, bytes], ...] = ()
 
     def __iter__(self) -> Iterator[Path | bytes]:
         yield self.path
