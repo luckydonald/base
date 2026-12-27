@@ -8484,3 +8484,5 @@ Enter plan mode once you did all the intel you need.
 
 ❯ The prompt meant `ai/°base/prompt.md`.
 
+❯ Add a pdf-to-markdown converter to the reference download script.
+

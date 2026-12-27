@@ -27,6 +27,7 @@ class DownloadPlan:
     download_url: str
     output_path: Path
     convert_html: bool
+    convert_pdf: bool = False
     link_paths: tuple[Path, ...] = ()
 
 

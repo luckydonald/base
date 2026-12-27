@@ -3,6 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #   "markdownify>=0.13,<2",
+#   "pypdf>=4,<7",
 # ]
 # ///
 from __future__ import annotations

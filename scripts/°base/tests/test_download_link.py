@@ -173,6 +173,44 @@ class DownloadLinkPathTests(unittest.TestCase):
         )
         self.assertIn(b"API reference", content)
 
+    def test_pdf_url_is_converted_to_markdown(self):
+        url = "https://example.com/docs/spec.pdf"
+        fetch = FakeFetch({
+            (url, "GET"): MODULE.Response(url=url, status=200, content=b"%PDF-1.7 fake", content_type="application/pdf"),
+        })
+        pdf_module = importlib.import_module("°dllink_lib.pdf")
+        planner = importlib.import_module("°dllink_lib.planner")
+
+        plan = MODULE.resolve_plan(url, Path("ai/references"), fetch)
+        self.assertTrue(plan.convert_pdf)
+        self.assertEqual(MODULE.markdown_plan_if_available(plan, Path("ai/references"), fetch), plan)
+        with mock.patch.object(planner, "pdf_to_markdown", return_value="# Spec\n") as convert:
+            path, content = MODULE.download(plan, fetch)
+        convert.assert_called_once_with(b"%PDF-1.7 fake")
+        self.assertEqual(path, Path("ai/references/https/example.com/docs/spec.md"))
+        self.assertEqual(content, b"# Spec\n")
+        self.assertEqual(fetch.calls, [(url, "GET")])
+        self.assertTrue(pdf_module.looks_pdf(MODULE.Response(url=url, status=200, content=b"%PDF-1")))
+
+    def test_pdf_behind_extensionless_url_is_detected_by_content(self):
+        url = "https://example.com/download?id=3"
+        fetch = FakeFetch({
+            (url, "GET"): MODULE.Response(url=url, status=200, content=b"%PDF-1.4", content_type="application/octet-stream"),
+        })
+        planner = importlib.import_module("°dllink_lib.planner")
+        plan = MODULE.resolve_plan(url, Path("ai/references"), fetch)
+        with mock.patch.object(planner, "pdf_to_markdown", return_value="x\n"):
+            path, content = MODULE.download(plan, fetch)
+        self.assertEqual(content, b"x\n")
+        self.assertEqual(path.name, "_.md")
+
+    def test_pdf_url_serving_html_is_an_error(self):
+        url = "https://example.com/gone.pdf"
+        fetch = FakeFetch({(url, "GET"): MODULE.Response(url=url, status=200, content=b"<html>", content_type="text/html")})
+        plan = MODULE.resolve_plan(url, Path("ai/references"), fetch)
+        with self.assertRaises(MODULE.DownloadError):
+            MODULE.download(plan, fetch)
+
     def test_html_fallback_writes_underscore_markdown(self):
         url = "https://www.equestriadaily.com/2016/02/oc-pony-spotlight-littlepip.html"
         fetch = FakeFetch({

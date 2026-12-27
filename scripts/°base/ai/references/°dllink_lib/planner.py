@@ -8,6 +8,7 @@ from .archive import is_cloudflare_challenge, latest_snapshot_url
 from .html import EditLinkParser, final_output_path, html_to_markdown
 from .http import fetch_url
 from .log import log
+from .pdf import looks_pdf, pdf_to_markdown
 from .models import DownloadError, DownloadPlan, DownloadResult, Fetch, Response
 from .paths import output_path_for_url, strip_fragment, strip_github_view_params, unique
 from .providers import generic_forge_plan, github_plan, unsupported_forge_reason
@@ -75,6 +76,15 @@ def resolve_plan(url: str, output_root: Path, fetch: Fetch = fetch_url) -> Downl
             download_url=cleaned,
             output_path=output_path_for_url(output_root, cleaned),
             convert_html=False,
+        )
+
+    if parts.path.lower().endswith(".pdf"):
+        return DownloadPlan(
+            source_url=cleaned,
+            download_url=cleaned,
+            output_path=output_path_for_url(output_root, cleaned).with_suffix(".md"),
+            convert_html=False,
+            convert_pdf=True,
         )
 
     return DownloadPlan(
@@ -146,6 +156,17 @@ def download(plan: DownloadPlan, fetch: Fetch = fetch_url) -> DownloadResult:
     # end if
     if response.status != 200:
         raise DownloadError(f"HTTP {response.status}: {plan.download_url}")
+    # end if
+    if plan.convert_pdf or (plan.convert_html and looks_pdf(response)):
+        if not looks_pdf(response):
+            raise DownloadError(f"expected a PDF but got {response.content_type or 'unknown content'}: {plan.download_url}")
+        # end if
+        return DownloadResult(
+            path=plan.output_path,
+            content=pdf_to_markdown(response.content).encode("utf-8"),
+            downloaded_url=response.url,
+            archive_timestamp=archive_timestamp,
+        )
     # end if
     if plan.convert_html:
         path = final_output_path(plan, response.text)
