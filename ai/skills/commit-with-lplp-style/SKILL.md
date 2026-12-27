@@ -232,6 +232,8 @@ git commit -F ai/git/pending-commit.md
 
 `reset --soft` leaves index and working tree alone, so the combined diff of both commits is staged and gets recommitted under the original message. An interactive rebase replays the commits as patches, which can conflict on files with several near-identical blocks even without a real conflict. This does not work when some `ai:` commits have to stay separate (kept `ai: Plan:` versions); those still need the full procedure.
 
+**"Amend the prompt into the code commit"** means this fold, not `git commit --amend`: the hook has already committed `ai/prompt.md` as its own `ai: updated prompt` commit on top, so a plain `--amend` only rewords that hook commit and leaves the code commit as it was. Check `git log -3`, then use the shortcut above, gated on `test "$(git rev-parse HEAD)" = <sha>`.
+
 **7. Re-audit once more after running**
 
 ```bash
