@@ -29,7 +29,9 @@ from merge_staged import merge as _merge_lines  # noqa: E402
 from importlib import import_module  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git"))
-stage_and_commit = import_module("°scoped_commit_lib").stage_and_commit
+scoped_commit_lib = import_module("°scoped_commit_lib")
+repository_lock = scoped_commit_lib.repository_lock
+stage_and_commit = scoped_commit_lib.stage_and_commit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 migrate_query_to_prompt = import_module("migrate_query_to_prompt")
@@ -817,6 +819,7 @@ def _restore_staged(snap: tuple[Path, Path], relpath: str) -> None:
         staged_tmp.unlink(missing_ok=True)
 
 
+@repository_lock()  # the staged snapshot, the append and the commit belong together
 def append_and_commit(
     log_path: Path,
     content: str,

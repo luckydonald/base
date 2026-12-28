@@ -6,7 +6,7 @@ import re
 import uuid
 from pathlib import Path
 
-from _lib import append_and_commit, resolve_log_path
+from _lib import append_and_commit, repository_lock, resolve_log_path
 
 
 COMPACT_DIRECTORY_PATTERN = re.compile(r"^(\d+)(?:\..+)?$")
@@ -114,6 +114,7 @@ def human_size(path: Path) -> str:
 # end def
 
 
+@repository_lock()  # two hooks capture the same compact, they must not reserve the same directory
 def capture_summary(payload: dict[str, object], trigger: str, summary: str) -> bool:
     """Write one compact result and append its marked prompt-log entry."""
     if trigger not in VALID_TRIGGERS or not summary.strip():

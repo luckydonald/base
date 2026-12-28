@@ -124,6 +124,8 @@ For Codex the `# Context from my IDE setup:` block is split off the prompt (that
 Every hook that auto-commits its output, and `scripts/°base/init/link_subproject.py` for the re-synced links, goes through `scripts/°base/git/°scoped_commit_lib` (`stage_and_commit`, `commit_staged_paths`, `commit_blocker`).
 It commits exactly the given paths with git plumbing (a temporary index, no hooks, so it also works inside `post-merge`), never raises, and refuses during a merge, rebase, cherry-pick, revert, bisect, with an `index.lock`, or on a detached HEAD.
 In those states the paths stay staged and the reason goes to stderr.
+Parallel hooks wait for each other through a lock file in the git directory (`repo_lock.py`), and a commit is tried again when `HEAD` moved or another git process held the index for a moment.
+A hook which reads, changes and commits a file wraps all of it in `repository_lock()`, as `append_and_commit` does.
 Sites that must run the pre-commit hooks (`°memory_lib/delete.py`, the memory delete marker) keep using plain `git commit`.
 
 ### Pre-commit hooks

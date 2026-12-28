@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import os
+import subprocess
 import sys
+import threading
 import unittest
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "git"))
@@ -19,6 +23,7 @@ from _git_test_helpers import git, init_repo, make_commit  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai" / "hooks"))
 
 scoped_commit_lib = import_module("°scoped_commit_lib")
+repo_lock = import_module("°scoped_commit_lib.repo_lock")
 hooks_lib = import_module("_lib")
 
 
@@ -307,6 +312,91 @@ class AppendAndCommitHookTest(ScopedCommitTestCase):
         # end with
         self.assertEqual(git(["rev-parse", "HEAD"], self.repo), before)
         self.assertEqual(git(["diff", "--cached", "--name-only"], self.repo), "log.md")
+    # end def
+# end class
+
+
+class ParallelCommitTest(ScopedCommitTestCase):
+    HOOK = """
+import os, sys
+from pathlib import Path
+hooks_dir, repo, number = sys.argv[1:]
+sys.path.insert(0, hooks_dir)
+import _lib
+os.chdir(repo)
+result = Path(repo) / f"result-{number}.md"
+result.write_text(number)
+_lib.append_and_commit(
+    Path(repo) / "log.md", f"entry {number}\\n", commit_template_relpath="ai/commit-templates/none",
+    default_commit_msg=f"ai: log {number}", extra_paths=(result,),
+)
+"""
+
+    def test_parallel_hooks_all_commit(self) -> None:
+        # a compact runs two hooks in the same second, whose second result used to stay staged.
+        hooks_dir = str(Path(hooks_lib.__file__).resolve().parent)
+        numbers = [str(number) for number in range(4)]
+        processes = [
+            subprocess.Popen([sys.executable, "-c", self.HOOK, hooks_dir, str(self.repo), number], stderr=subprocess.PIPE, text=True)
+            for number in numbers
+        ]
+        for process in processes:
+            _, stderr = process.communicate(timeout=60)
+            self.assertEqual((process.returncode, stderr), (0, ""))
+        # end for
+        self.assertEqual(git(["status", "--porcelain"], self.repo), "")
+        subjects = git(["log", "--format=%s", "-4"], self.repo).splitlines()
+        self.assertEqual(sorted(subjects), [f"ai: log {number}" for number in numbers])
+        for subject in subjects:
+            commit = git(["log", "--format=%H", f"--grep=^{subject}$"], self.repo)
+            self.assertIn(f"A\tresult-{subject[-1]}.md", self.head_files(commit))
+        # end for
+    # end def
+
+    def test_retries_when_head_moves(self) -> None:
+        original = scoped_commit_lib.commit_on_head
+        heads: list[str] = []
+
+        def commit_after_someone_else(paths: list[str], message: str, head: str, cwd: Path) -> str | None:
+            if not heads:
+                git(["commit", "--allow-empty", "--only", "-m", "someone else"], self.repo)
+            # end if
+            heads.append(head)
+            return original(paths, message, head, cwd)
+        # end def
+
+        self.write("mine.txt", "mine")
+        with mock.patch.object(scoped_commit_lib, "commit_on_head", commit_after_someone_else):
+            sha = scoped_commit_lib.stage_and_commit(["mine.txt"], "ai: mine.", cwd=self.repo)
+        # end with
+        self.assertEqual(len(heads), 2)
+        self.assertEqual(sha, git(["rev-parse", "HEAD"], self.repo))
+        self.assertEqual(git(["log", "-2", "--format=%s"], self.repo).splitlines(), ["ai: mine.", "someone else"])
+    # end def
+
+    def test_waits_for_a_short_index_lock(self) -> None:
+        lock = self.repo / ".git" / "index.lock"
+        lock.write_text("")
+        timer = threading.Timer(0.3, lock.unlink)
+        timer.start()
+        self.addCleanup(timer.join)
+        self.write("mine.txt", "mine")
+        self.assertIsNotNone(scoped_commit_lib.stage_and_commit(["mine.txt"], "ai: mine.", cwd=self.repo))
+    # end def
+
+    def test_lock_is_reentrant_and_gives_up_waiting(self) -> None:
+        path = self.repo / ".git" / repo_lock.LOCK_NAME
+        with repo_lock.repository_lock(self.repo), repo_lock.repository_lock(self.repo):
+            self.assertIn(path, repo_lock.held_locks)
+        # end with
+        self.assertNotIn(path, repo_lock.held_locks)
+        with path.open("a") as other:
+            fcntl.flock(other.fileno(), fcntl.LOCK_EX)
+            with self.quiet() as stderr, repo_lock.repository_lock(self.repo, timeout=0.1):
+                pass
+            # end with
+            self.assertIn("committing without", stderr.getvalue())
+        # end with
     # end def
 # end class
 
