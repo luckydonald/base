@@ -92,6 +92,12 @@ CODEX_FORWARDED_PLAN_PREFIX = (
 )
 
 
+def read_plan_without_toc(path: Path) -> str:
+    """A saved plan without its generated ToC, which is tested in `test_save_plan_toc.py`."""
+    toc = re.compile(r"###### Table of Content\n<!-- ToC -->\n.*?<!-- end ToC -->\n\n", re.DOTALL)
+    return toc.sub("", path.read_text(encoding="utf-8"))
+
+
 def long_plan(title: str = "Saved Plan") -> str:
     lines = [
         f"# {title}",
@@ -1078,8 +1084,8 @@ class AiHooksBaseRoutingTests(unittest.TestCase):
 
             plan_path = repo / "ai" / "°base" / "plans" / "001_base-route-plan.md"
             self.assertEqual(
-                plan_path.read_text(encoding="utf-8"),
-                "# Base Route Plan\nWrite the routed plan artifact.\n",
+                read_plan_without_toc(plan_path),
+                "# Base Route Plan\n\nWrite the routed plan artifact.\n",
             )
             self.assertFalse((repo / "ai" / "plans").exists())
             self.assertEqual(last_subject(repo), "[base] ai: save plan 001_base-route-plan")
@@ -1140,7 +1146,7 @@ class AiHooksBaseRoutingTests(unittest.TestCase):
 
             plan_path = repo / "ai" / "°base" / "plans" / "001_transcript-plan.md"
             self.assertEqual(
-                plan_path.read_text(encoding="utf-8"),
+                read_plan_without_toc(plan_path),
                 "# Transcript Plan\n\nUse the Codex plan event.\n",
             )
             self.assertEqual(last_subject(repo), "[base] ai: save plan 001_transcript-plan")
@@ -1168,7 +1174,7 @@ class AiHooksBaseRoutingTests(unittest.TestCase):
 
             plan_path = repo / "ai" / "°base" / "plans" / "001_forwarded-plan.md"
             self.assertEqual(
-                plan_path.read_text(encoding="utf-8"),
+                read_plan_without_toc(plan_path),
                 "# Forwarded Plan\n\nSave this markdown plan.\n",
             )
             self.assertEqual(last_subject(repo), "[base] ai: save plan 001_forwarded-plan")
@@ -1197,7 +1203,7 @@ class AiHooksBaseRoutingTests(unittest.TestCase):
 
             plan_path = repo / "ai" / "°base" / "plans" / "001_claude-write-plan.md"
             self.assertEqual(
-                plan_path.read_text(encoding="utf-8"),
+                read_plan_without_toc(plan_path),
                 "# Claude Write Plan\n\nKeep Claude behavior.\n",
             )
             self.assertEqual(last_subject(repo), "[base] ai: save plan 001_claude-write-plan")

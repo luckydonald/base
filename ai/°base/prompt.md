@@ -8488,3 +8488,10 @@ Enter plan mode once you did all the intel you need.
 
 ❯ Go only by the mime, not the URL. The pdf should be stored, the markdown `.pdf.md`. A `.pdf` serving html is weird not but not illegal and becomes a `{path}/_.md` as usual so e.g. `…/file.pdf/_.md`.
 
+❯ Update the script which autonomously commits plan files to automatically generate/update a ToC under the top most headline, starting with a h6 `###### Table of Content` and `<!—- ToC —->` & `<!—- end ToC —->` framing.
+  - obviously the added ToC headline should already be included in the ToC from the get-go, not need a second „iteration“.
+  - it should keep the ToC updated: aka. overwrite it.
+  - this ToC script should be standalone, imported by the Plan commit
+  - it should define direct call usage via a `cli.py` imported from it‘s library files, which allows you to call it in any markdown file you like. That part should be symlinked to `scripts/toc_update.py` for easy usage.
+  - add the relevant parts to their `ai/prompt.md`
+

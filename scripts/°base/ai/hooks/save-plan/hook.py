@@ -14,6 +14,8 @@ Session tracking (keyed by session_id in a temp-dir state file):
 - Later writes in the same session → reuse NNN; rename file if slug changed;
   new commit each time (no amending).
 - ExitPlanMode → same dedup: skip if identical to last committed content.
+
+Every saved snapshot gets an up to date table of contents, see ``with_toc``.
 """
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ from _lib import (  # noqa: E402
     slugify,
     stage_and_commit,
 )
+from plan_toc import with_toc  # noqa: E402
 from importlib import import_module  # noqa: E402
 
 commit_message = import_module("°commit_style_lib").commit_message
@@ -600,7 +603,7 @@ def _apply_todos_and_commit(session_id: str, todos: list[dict]) -> int:
     if updated == current:
         return 0
 
-    plan_path.write_text(updated, encoding="utf-8")
+    plan_path.write_text(with_toc(updated), encoding="utf-8")
     _commit([relpath], "ai: Todo updated" if heading_existed else "ai: Todo added")
     return 0
 
@@ -723,7 +726,7 @@ def main() -> int:
         session = None
 
     new_slug = slugify(plan, fallback="plan")
-    body = plan if plan.endswith("\n") else plan + "\n"
+    body = with_toc(plan if plan.endswith("\n") else plan + "\n")
 
     if session:
         prefix = session["prefix"]
@@ -731,7 +734,7 @@ def main() -> int:
         old_path = Path(old_relpath)
 
         # Skip identical content.
-        if old_path.is_file() and old_path.read_text(encoding="utf-8").strip() == plan:
+        if old_path.is_file() and old_path.read_text(encoding="utf-8").strip() == body.strip():
             if tool_name in ("ExitPlanMode", "exit_plan_mode") and session_id:
                 update_session_state(session_id, {"done": True})
             return 0

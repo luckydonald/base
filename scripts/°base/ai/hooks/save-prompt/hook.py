@@ -38,6 +38,7 @@ from _lib import (
     combine,
     either_order,
 )
+from plan_toc import split_at_toc  # noqa: E402
 
 PREFIXES = {"claude": "❯", "codex": "›", "copilot": "◆"}
 DEFAULT_PREFIX = "⩼"
@@ -477,18 +478,26 @@ def _latest_numbered_plan(plans_dir: Path) -> Path | None:
     return latest[1] if latest else None
 
 
-def _read_plan_like_text(path: Path | None) -> str:
+def plan_like_pattern(path: Path | None) -> re.Pattern[str] | None:
+    """Matches the text of a saved plan, `None` if it is too short to be told from other text.
+
+    The table of contents was added when the plan was saved, so the original text has only white space in its place.
+    """
     if path is None:
-        return ""
+        return None
     try:
-        text = path.read_text(encoding="utf-8")
+        saved = path.read_text(encoding="utf-8")
     except OSError:
-        return ""
+        return None
+    before, after = split_at_toc(saved)
+    text = f"{before}\n{after}" if after else before
     if len(text.encode("utf-8")) < PLAN_LIKE_MIN_BYTES:
-        return ""
+        return None
     if text.count("\n") < PLAN_LIKE_MIN_NEWLINES:
-        return ""
-    return text.strip()
+        return None
+    parts = [re.escape(part.strip()) for part in (before, after) if part.strip()]
+    # A forwarded plan can also be the saved file itself, ToC included.
+    return re.compile(re.escape(saved.strip()) + "|" + r"\s+".join(parts))
 
 
 def _plan_link_entry(plan_path: Path, trailing_text: str, *, cleared: bool = False) -> PromptLogEntry:
@@ -509,20 +518,20 @@ def _strip_codex_forwarded_plan_prompt(prompt: str, plans_dir: Path) -> PromptLo
     search_text = stripped[len(CODEX_FORWARDED_PLAN_PREFIX):].lstrip() if exact_prefix else stripped
 
     latest_plan = _latest_numbered_plan(plans_dir)
-    plan = _read_plan_like_text(latest_plan)
+    plan = plan_like_pattern(latest_plan)
     if plan and stripped == CODEX_SHORT_PLAN_PROMPT:
         return _plan_link_entry(latest_plan, "")
 
     if plan:
-        plan_at = search_text.find(plan)
-        if plan_at >= 0:
+        match = plan.search(search_text)
+        if match:
             if not exact_prefix:
                 print(
                     "Warning: stripped a Codex forwarded-plan prompt by saved-plan match; "
                     "the prompt prefix may have changed and the hook should be updated.",
                     file=sys.stderr,
                 )
-            return _plan_link_entry(latest_plan, search_text[plan_at + len(plan):], cleared=True)
+            return _plan_link_entry(latest_plan, search_text[match.end():], cleared=True)
 
     if exact_prefix and re.match(r"(?s)^#\s+\S.*", search_text):
         return PromptLogEntry("")

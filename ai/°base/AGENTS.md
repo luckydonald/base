@@ -28,6 +28,11 @@ Check sync without writing (used by pre-commit):
 python3 scripts/°base/ai/settings/sync.py --check
 ```
 
+Write or update the table of contents of any Markdown file:
+```bash
+scripts/toc_update.py docs/some_file.md
+```
+
 ## Architecture
 
 ### Directory layout
@@ -113,7 +118,7 @@ Hooks:
 |---|---|---|
 | `save-prompt/hook.py` | `UserPromptSubmit` | `ai/°base/prompt.md`, plus caught-up direct Codex command output under `output/commands/` |
 | `save-decision/hook.py` | `AskUserQuestion` post | `ai/°base/prompt.md` |
-| `save-plan/hook.py` | `Write`, `ExitPlanMode`, `Stop` | `ai/°base/plans/NNN_*.md` |
+| `save-plan/hook.py` | `Write`, `ExitPlanMode`, `Stop` | `ai/°base/plans/NNN_*.md`, with a table of contents |
 | `record-memory/hook.py` | `Write`, `Edit`, `Bash`, `SessionStart` | syncs memory hardlinks |
 | `record-codex-memory/hook.py` | Codex write tools, `SessionStart`, `Stop` | syncs scoped Codex memory into the shared project memory tree |
 
@@ -127,6 +132,24 @@ In those states the paths stay staged and the reason goes to stderr.
 Parallel hooks wait for each other through a lock file in the git directory (`repo_lock.py`), and a commit is tried again when `HEAD` moved or another git process held the index for a moment.
 A hook which reads, changes and commits a file wraps all of it in `repository_lock()`, as `append_and_commit` does.
 Sites that must run the pre-commit hooks (`°memory_lib/delete.py`, the memory delete marker) keep using plain `git commit`.
+
+### Table of contents (`scripts/toc_update.py`)
+
+`scripts/toc_update.py FILE…` is a link to `scripts/°base/markdown/toc-update.py`, a thin shim over the library `scripts/°base/markdown/°toc_lib/`.
+It writes the headline `###### Table of Content` below the first headline of the file, followed by the list between `<!-- ToC -->` and `<!-- end ToC -->`.
+The next run replaces all of that, wherever it is in the file, so don't edit it by hand.
+The list includes its own headline from the first run on, so a second run changes nothing.
+
+- `--check` writes nothing and exits with 1 if a ToC is missing or outdated. Exit code 2 means that a file could not be read, or that its markers don't form one pair, and such a file is never written.
+- The links follow GitHub's anchors, including its numbering of duplicates. The expected values in `test_toc_update.py` are recorded from GitHub's own renderer.
+- Lines starting with `#` in code blocks, comments, HTML blocks and front matter are no headlines. Headlines in quotes, list items and raw HTML get no entry, but count for the numbering.
+- The markers are case-sensitive, so the `<!-- TOC -->` blocks which JetBrains IDEs maintain (e.g. in `docs/README.md`) are not touched.
+
+The library needs only the standard library and also runs on Python 3.9, because hooks run with whatever `python3` is there.
+The hooks use it through `scripts/°base/ai/hooks/plan_toc.py`.
+`save-plan/hook.py` updates the ToC of each plan before the commit.
+If that fails for any reason, it says so on stderr and commits the plan as it was written.
+`save-prompt/hook.py` leaves the ToC out when it looks for the text of a saved plan in a Codex prompt.
 
 ### Pre-commit hooks
 

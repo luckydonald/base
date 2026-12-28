@@ -525,7 +525,7 @@ class PlanReadFromDiskTests(unittest.TestCase):
         }
 
     def _plan_texts(self, repo: Path) -> list[str]:
-        return [p.read_text(encoding="utf-8") for p in sorted((repo / "ai" / "plans").glob("*.md"))]
+        return [_routing.read_plan_without_toc(p) for p in sorted((repo / "ai" / "plans").glob("*.md"))]
 
     def test_exit_plan_mode_commits_the_on_disk_text_after_a_bash_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
