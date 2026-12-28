@@ -133,6 +133,16 @@ Parallel hooks wait for each other through a lock file in the git directory (`re
 A hook which reads, changes and commits a file wraps all of it in `repository_lock()`, as `append_and_commit` does.
 Sites that must run the pre-commit hooks (`°memory_lib/delete.py`, the memory delete marker) keep using plain `git commit`.
 
+### Dirty commits (`scripts/dirty_ai_commits.py`)
+
+`scripts/dirty_ai_commits.py [RANGE]` lists the hooks' automatic `ai:` commits which were never folded into a work commit, by default within the last 200 commits.
+It exits with 0 if there are none, 1 if it found some, and 2 on an error.
+Old ones which stay as they are go into `ai/°base/.allowed-dirty-commits` (in a consuming repo `ai/.allowed-dirty-commits`), one full commit hash per line and nothing else, written by `--allow COMMIT…`.
+Both files are read everywhere, since consuming repos have the base's commits in their history.
+A new automatic commit subject in a hook has to be added to `AUTO_COMMIT_RE` as well.
+
+To change the base out of another project, follow the skill `change-base`.
+
 ### Table of contents (`scripts/toc_update.py`)
 
 `scripts/toc_update.py FILE…` is a link to `scripts/°base/markdown/toc-update.py`, a thin shim over the library `scripts/°base/markdown/°toc_lib/`.

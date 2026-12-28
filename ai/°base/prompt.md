@@ -8495,3 +8495,30 @@ Enter plan mode once you did all the intel you need.
   - it should define direct call usage via a `cli.py` imported from it‘s library files, which allows you to call it in any markdown file you like. That part should be symlinked to `scripts/toc_update.py` for easy usage.
   - add the relevant parts to their `ai/prompt.md`
 
+❯ Write a skill for doing adjustments to `base/base` out of another project.
+  - check if we don’t already _do_ have a skill for that. If so improve it.
+  - the process shall be:
+    1. Implement it first in the project where the problem occurred
+    2. if a script or so: check that it works as intended now.
+    3. write unittest(s)
+      - if it is an change/fix of an existing tool/script/etc.: the test must reproduce the change. In other words, it must fail before our changes, and succeed with the fix/changes applied.
+    4. commit on the upstream repo (e.g. `base/base`)
+       - the code (change) if any
+       - the documentation (change) if any
+       - update to `ai/°base/prompt.md` with the user’s instruction/intention/reasoning.
+         - keep as original as possible
+         - while stuff addressing the upstream repo can be striped out, as we do commit there (e.g. „fix in base/base: …“ or „Ah push that to base“)
+       - apply the /commit-with-lplp-style there, including squashing preexisting ai prompts to the commit it belongs to.
+       - on base even check for already pushed recent dirty commits, and ask the user about them.
+         - Record/read decisions in/from `ai/°base/.allowed-dirty-commits`
+         - or is there a better subfolder?
+         - Maaaybe in the skill‘s folder? Not sure!
+         - just one full commit hash per line, so it’s easy to confirm against.
+         - add a script checking for those dirty ai commits, automatically removing those ones to ignore; note down to use that in the original commit skill.
+       - keep in mind the new commit hash that change produced.
+    5. auto push the clean branch ff-only, guarding that push with a test for the local commit has we expect. This command should btw be written down in the commit style skill if not yet (pseudo-shell-code: `test git-gimme-sha-of-commit == "1234abc"`). If we did have to clean up earlier history, human confirmation is required.
+    6. commit in own repo
+      - basically the same commit as in base, but with the original prompt squashed in (if not already part of some earlier bigger change)
+      - mention the upstream commit hash in the commit message, using the GitHub repo+commit short format (document that exactly).
+      - update our `ai/prompt.md` with a markdown link in the same format. This also makes sure that the commit always contains a change even if the original prompt instruction is already committed elsewhere (e.g. a block of multiple tasks). This lets the commit persist  non-empty even on rebasing to upstream (base), where the change itself will be removed as already contained.
+

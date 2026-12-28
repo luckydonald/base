@@ -122,7 +122,8 @@ Adopt these rules for every commit made this session:
     - In the repo root, or in the subproject you are working in, run everything bare: `ai/git/pending-commit.md` is the `ai/git/` of that directory, so write the message there. A subproject has its own, usually empty, `ai/git/`.
     - From a subproject, the tagger and the other repo-level scripts are one level up, e.g. `../scripts/tag_backup.py` instead of `./scripts/tag_backup.py`.
     - If the shell is in the wrong directory, change it once with a `cd` call of its own, or pass absolute paths. Never prefix the commit command with it.
-    - Push only as `test "$(git rev-parse HEAD)" = "<expected sha>" && git push <remote> <branch>`, so that nothing which skipped the lplp style goes out.
+    - Push only as `test "$(git rev-parse HEAD)" = "<expected sha>" && git push <remote> <expected sha>:refs/heads/<branch>`, so that nothing which skipped the lplp style goes out.
+      Use the full hash. Without `--force`, git only accepts a fast-forward. Run `scripts/dirty_ai_commits.py <remote>/<branch>..HEAD` before it.
     - If the `ai-settings-sync` pre-commit hook fails, run `scripts/°base/ai/settings/sync.py` (from the repo root) and retry the commit.
 
 ## Cleaning up stray `ai:` auto-commits
@@ -155,6 +156,12 @@ The todo syncs of the **current (sub)project** are always squashed into the work
 ### Procedure
 
 **1. Audit the branch**
+
+`scripts/dirty_ai_commits.py <upstream>..HEAD` lists the automatic commits which are still to be folded, and exits with 1 if there are any.
+Without a range it checks the last 200 commits, and tells the `pushed` from the `unpushed` ones.
+It skips the hashes in `ai/.allowed-dirty-commits` and `ai/°base/.allowed-dirty-commits`, one full commit hash per line.
+Those are old commits which the user decided to leave as they are. Add to them only after such a decision, with `scripts/dirty_ai_commits.py --allow <commit>…`.
+It goes by the subject only, so mislabeled commits still need the list below.
 
 ```bash
 git log --oneline origin/<upstream>..HEAD
